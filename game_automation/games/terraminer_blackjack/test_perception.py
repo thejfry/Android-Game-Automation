@@ -23,6 +23,27 @@ class DealAgainDetectionTests(unittest.TestCase):
 
         self.assertTrue(BlackjackPerception._deal_again_available(frame))
 
+    def test_fingerprints_the_deal_again_board_content(self):
+        frame_one = np.zeros((419, 928, 3), dtype=np.uint8)
+        frame_one[:, :] = (35, 65, 20)
+        frame_two = frame_one.copy()
+        cv2.rectangle(frame_two, (360, 180), (520, 300), (255, 255, 255), -1)
+        fill = cv2.cvtColor(
+            np.uint8([[[14, 179, 140]]]),
+            cv2.COLOR_HSV2BGR,
+        )[0, 0]
+        height, width = frame_one.shape[:2]
+        for frame in (frame_one, frame_two):
+            frame[
+                round(height * 0.86):round(height * 0.94),
+                round(width * 0.765):round(width * 0.785),
+            ] = fill
+
+        first = BlackjackPerception().process(frame_one)
+        second = BlackjackPerception().process(frame_two)
+
+        self.assertNotEqual(first.screen_fingerprint, second.screen_fingerprint)
+
     def test_does_not_mistake_the_empty_gameplay_area_for_deal_again(self):
         frame = np.zeros((419, 928, 3), dtype=np.uint8)
         frame[:, :] = (35, 65, 20)

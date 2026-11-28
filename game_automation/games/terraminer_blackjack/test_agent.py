@@ -83,6 +83,40 @@ class TerraminerBlackjackAgentTests(unittest.TestCase):
         self.assertEqual(agent.process(observation((10, 7))), Action.STAND)
         self.assertFalse(agent.awaiting_deal)
 
+    def test_deals_again_when_the_next_hand_is_already_a_blackjack(self):
+        tap_executor = Mock()
+        agent = TerraminerBlackjackAgent(tap_executor)
+        previous_result = DealAgainObservation((720, 323), bytes([4] * 100))
+        slightly_noisy_result = DealAgainObservation(
+            (720, 323),
+            bytes([5] + [4] * 99),
+        )
+        blackjack_result = DealAgainObservation((720, 323), bytes([9] * 100))
+
+        self.assertEqual(agent.process(previous_result), Action.DEAL_AGAIN)
+        self.assertIsNone(agent.process(slightly_noisy_result))
+        self.assertEqual(tap_executor.tap_point.call_count, 1)
+
+        self.assertEqual(agent.process(blackjack_result), Action.DEAL_AGAIN)
+        self.assertTrue(agent.awaiting_deal)
+        self.assertEqual(tap_executor.tap_point.call_count, 2)
+
+        self.assertIsNone(agent.process(blackjack_result))
+        self.assertEqual(tap_executor.tap_point.call_count, 2)
+
+    def test_deals_again_after_an_unreadable_hand_transition(self):
+        tap_executor = Mock()
+        agent = TerraminerBlackjackAgent(tap_executor)
+        result_screen = DealAgainObservation((720, 323), bytes([4] * 100))
+
+        self.assertEqual(agent.process(result_screen), Action.DEAL_AGAIN)
+        agent.note_unreadable_transition()
+        self.assertEqual(agent.process(result_screen), Action.DEAL_AGAIN)
+        self.assertEqual(tap_executor.tap_point.call_count, 2)
+
+        self.assertIsNone(agent.process(result_screen))
+        self.assertEqual(tap_executor.tap_point.call_count, 2)
+
     def test_waits_for_shuffle_ad_without_tapping_then_resumes_on_a_board(self):
         tap_executor = Mock()
         agent = TerraminerBlackjackAgent(tap_executor)

@@ -46,6 +46,8 @@ class TerraminerBlackjackAgent:
         self._awaiting_deal = False
         self._awaiting_result = False
         self._awaiting_shuffle = False
+        self._awaiting_deal_fingerprint: bytes | None = None
+        self._deal_again_transition_seen = False
         self.shuffle_wait_seconds = 240.0
 
     @property
@@ -67,6 +69,10 @@ class TerraminerBlackjackAgent:
     @property
     def awaiting_shuffle(self) -> bool:
         return self._awaiting_shuffle
+
+    def note_unreadable_transition(self) -> None:
+        if self._awaiting_deal:
+            self._deal_again_transition_seen = True
 
     def process(
         self,
@@ -123,15 +129,8 @@ class TerraminerBlackjackAgent:
                 logger.info(
                     "The post-ad Deal again screen is ready; tapping it to continue."
                 )
-                self.tap_executor.tap_point(
-                    self._deal_again_point(observation.frame_size),
-                    observation.frame_size,
-                    description="blackjack deal again",
-                )
                 self._awaiting_shuffle = False
-                self._awaiting_deal = True
-                self._awaiting_since = time.monotonic()
-                return Action.DEAL_AGAIN
+                return self._tap_deal_again(observation)
             if not isinstance(observation, BlackjackObservation):
                 if (
                     self._awaiting_since is not None
@@ -150,11 +149,27 @@ class TerraminerBlackjackAgent:
             self._awaiting_result = False
             self._last_fingerprint = None
             self._awaiting_since = None
+            self._awaiting_deal_fingerprint = None
+            self._deal_again_transition_seen = False
             self._hands_remaining = 1
             logger.info("The next blackjack board is ready.")
 
         if isinstance(observation, DealAgainObservation):
             if self._awaiting_deal:
+                fingerprint_changed = (
+                    self._awaiting_deal_fingerprint is not None
+                    and observation.screen_fingerprint is not None
+                    and self._deal_again_screen_changed(
+                        self._awaiting_deal_fingerprint,
+                        observation.screen_fingerprint,
+                    )
+                )
+                if self._deal_again_transition_seen or fingerprint_changed:
+                    logger.info(
+                        "A new hand has already completed; tapping Deal again "
+                        "to continue."
+                    )
+                    return self._tap_deal_again(observation)
                 if (
                     self._awaiting_since is not None
                     and time.monotonic() - self._awaiting_since
@@ -172,21 +187,15 @@ class TerraminerBlackjackAgent:
                 logger.info("Dry run: no Deal again tap sent.")
                 self.finished = True
                 return Action.DEAL_AGAIN
-            self.tap_executor.tap_point(
-                self._deal_again_point(observation.frame_size),
-                observation.frame_size,
-                description="blackjack deal again",
-            )
-            self._awaiting_deal = True
-            self._awaiting_result = False
-            self._awaiting_since = time.monotonic()
-            return Action.DEAL_AGAIN
+            return self._tap_deal_again(observation)
 
         if self._awaiting_deal:
             self._awaiting_deal = False
             self._awaiting_result = False
             self._last_fingerprint = None
             self._awaiting_since = None
+            self._awaiting_deal_fingerprint = None
+            self._deal_again_transition_seen = False
             self._hands_remaining = 1
             logger.info("The next blackjack hand has been dealt.")
 
@@ -273,6 +282,29 @@ class TerraminerBlackjackAgent:
             else:
                 logger.info("Waiting for the next split hand to become active.")
         return action
+
+    def _tap_deal_again(self, observation: DealAgainObservation) -> Action:
+        self.tap_executor.tap_point(
+            self._deal_again_point(observation.frame_size),
+            observation.frame_size,
+            description="blackjack deal again",
+        )
+        self._awaiting_deal = True
+        self._awaiting_result = False
+        self._awaiting_since = time.monotonic()
+        self._awaiting_deal_fingerprint = observation.screen_fingerprint
+        self._deal_again_transition_seen = False
+        return Action.DEAL_AGAIN
+
+    @staticmethod
+    def _deal_again_screen_changed(previous: bytes, current: bytes) -> bool:
+        if len(previous) != len(current):
+            return True
+        changed_pixels = sum(
+            abs(previous_pixel - current_pixel) >= 2
+            for previous_pixel, current_pixel in zip(previous, current)
+        )
+        return changed_pixels >= max(1, len(previous) // 100)
 
     @staticmethod
     def _button_point(action: Action, frame_size: tuple[int, int]) -> tuple[float, float]:

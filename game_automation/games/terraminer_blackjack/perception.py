@@ -33,6 +33,7 @@ class BlackjackObservation:
 @dataclass(frozen=True)
 class DealAgainObservation:
     frame_size: tuple[int, int]
+    screen_fingerprint: bytes | None = None
 
 
 @dataclass(frozen=True)
@@ -62,7 +63,10 @@ class BlackjackPerception:
             raise ValueError("Blackjack frame is too small to read reliably.")
 
         if self._deal_again_available(frame):
-            return DealAgainObservation((width, height))
+            return DealAgainObservation(
+                (width, height),
+                self._deal_again_screen_fingerprint(frame),
+            )
         if self._shuffle_and_deal_available(frame):
             return ShuffleAndDealObservation((width, height))
 
@@ -108,6 +112,20 @@ class BlackjackPerception:
         )
         logger.debug("Detected blackjack hand: %s vs %s.", player_cards, dealer_cards[0])
         return observation
+
+    @staticmethod
+    def _deal_again_screen_fingerprint(frame: np.ndarray) -> bytes:
+        height, width = frame.shape[:2]
+        board = frame[:round(height * 0.86), :, :]
+        reduced_height = max(1, round(board.shape[0] * 128 / width))
+        reduced = cv2.resize(
+            board,
+            (128, reduced_height),
+            interpolation=cv2.INTER_AREA,
+        )
+        grayscale = cv2.cvtColor(reduced, cv2.COLOR_BGR2GRAY)
+        quantized = (grayscale // 16).astype(np.uint8)
+        return quantized.tobytes()
 
     @staticmethod
     def _deal_again_available(frame: np.ndarray) -> bool:

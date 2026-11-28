@@ -13,7 +13,8 @@ corresponding table action is available. After a split, it continues with the
 highlighted active hand. When the result screen presents **Deal again**, the
 agent taps it and continues with the next hand until interrupted.
 This also handles a natural blackjack, which goes directly to the result screen
-without showing action buttons.
+without showing action buttons, including when a new hand immediately results
+in another blackjack.
 Every tenth hand may show **Shuffle & deal** instead. The agent leaves that
 button untouched and waits up to four minutes for you to clear the ad. When the
 post-ad **Deal again** screen appears, the agent taps it once and resumes when

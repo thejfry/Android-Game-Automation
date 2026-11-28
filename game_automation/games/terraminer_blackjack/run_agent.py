@@ -54,6 +54,7 @@ def main():
             except BlackjackBoardNotDetectedError as error:
                 if not agent.has_acted:
                     raise
+                agent.note_unreadable_transition()
                 if no_hand_since is None:
                     no_hand_since = time.monotonic()
                 else:
