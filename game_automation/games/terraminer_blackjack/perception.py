@@ -62,15 +62,16 @@ class BlackjackPerception:
         if width < 100 or height < 100:
             raise ValueError("Blackjack frame is too small to read reliably.")
 
-        if self._deal_again_available(frame):
+        hsv = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)
+        if self._deal_again_available(frame, hsv):
             return DealAgainObservation(
                 (width, height),
                 self._deal_again_screen_fingerprint(frame),
             )
-        if self._shuffle_and_deal_available(frame):
+        if self._shuffle_and_deal_available(frame, hsv):
             return ShuffleAndDealObservation((width, height))
 
-        active_panel = self._find_active_panel(frame)
+        active_panel = self._find_active_panel(frame, hsv)
         panel_x, panel_y, panel_width, panel_height = active_panel
         player_box = self._find_card_area(
             frame,
@@ -80,6 +81,7 @@ class BlackjackPerception:
                 panel_x + panel_width,
                 panel_y + panel_height,
             ),
+            hsv,
         )
         dealer_region = (
             round(width * 0.19),
@@ -87,10 +89,11 @@ class BlackjackPerception:
             round(width * 0.28),
             round(height * 0.40),
         )
-        dealer_box = self._find_card_area(frame, dealer_region)
+        dealer_box = self._find_card_area(frame, dealer_region, hsv)
 
-        player_cards = self._read_ranks(frame, player_box)
-        dealer_cards = self._read_ranks(frame, dealer_box)
+        gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+        player_cards = self._read_ranks(frame, player_box, gray)
+        dealer_cards = self._read_ranks(frame, dealer_box, gray)
         if not player_cards:
             raise BlackjackBoardNotDetectedError(
                 "No readable cards were found in the highlighted player hand."
@@ -100,8 +103,8 @@ class BlackjackPerception:
                 "Could not read exactly one dealer upcard; no action was sent."
             )
 
-        can_double = self._button_enabled(frame, "double")
-        can_split = self._button_enabled(frame, "split")
+        can_double = self._button_enabled(frame, "double", hsv)
+        can_split = self._button_enabled(frame, "split", hsv)
         observation = BlackjackObservation(
             player_cards=player_cards,
             dealer_upcard=dealer_cards[0],
@@ -128,12 +131,29 @@ class BlackjackPerception:
         return quantized.tobytes()
 
     @staticmethod
-    def _deal_again_available(frame: np.ndarray) -> bool:
+    def _deal_again_available(
+        frame: np.ndarray,
+        hsv: np.ndarray | None = None,
+    ) -> bool:
+        return BlackjackPerception._orange_control_available(
+            frame,
+            (0.765, 0.785),
+            hsv,
+        )
+
+    @staticmethod
+    def _orange_control_available(
+        frame: np.ndarray,
+        horizontal_bounds: tuple[float, float],
+        hsv: np.ndarray | None = None,
+    ) -> bool:
         height, width = frame.shape[:2]
-        hsv = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)
+        if hsv is None:
+            hsv = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)
+        left, right = horizontal_bounds
         patch = hsv[
             round(height * 0.86):round(height * 0.94),
-            round(width * 0.765):round(width * 0.785),
+            round(width * left):round(width * right),
         ]
         if patch.size == 0:
             return False
@@ -143,24 +163,24 @@ class BlackjackPerception:
         return 5 <= hue <= 30 and saturation >= 130 and value >= 105
 
     @staticmethod
-    def _shuffle_and_deal_available(frame: np.ndarray) -> bool:
-        height, width = frame.shape[:2]
-        hsv = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)
-        patch = hsv[
-            round(height * 0.86):round(height * 0.94),
-            round(width * 0.735):round(width * 0.75),
-        ]
-        if patch.size == 0:
-            return False
-        hue, saturation, value = (
-            float(np.median(channel)) for channel in cv2.split(patch)
+    def _shuffle_and_deal_available(
+        frame: np.ndarray,
+        hsv: np.ndarray | None = None,
+    ) -> bool:
+        return BlackjackPerception._orange_control_available(
+            frame,
+            (0.735, 0.75),
+            hsv,
         )
-        return 5 <= hue <= 30 and saturation >= 130 and value >= 105
 
     @staticmethod
-    def _find_active_panel(frame: np.ndarray) -> tuple[int, int, int, int]:
+    def _find_active_panel(
+        frame: np.ndarray,
+        hsv: np.ndarray | None = None,
+    ) -> tuple[int, int, int, int]:
         height, width = frame.shape[:2]
-        hsv = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)
+        if hsv is None:
+            hsv = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)
         lower = (round(height * 0.43), 0)
         region = hsv[lower[0]:round(height * 0.82), :]
         yellow = cv2.inRange(region, (15, 100, 100), (40, 255, 255))
@@ -192,13 +212,17 @@ class BlackjackPerception:
     def _find_card_area(
         frame: np.ndarray,
         region: tuple[int, int, int, int],
+        hsv: np.ndarray | None = None,
     ) -> tuple[int, int, int, int]:
         height, width = frame.shape[:2]
         x1, y1, x2, y2 = region
         x1, x2 = max(0, x1), min(width, x2)
         y1, y2 = max(0, y1), min(height, y2)
-        hsv = cv2.cvtColor(frame[y1:y2, x1:x2], cv2.COLOR_BGR2HSV)
-        white = cv2.inRange(hsv, (0, 0, 185), (179, 100, 255))
+        hsv_region = hsv[y1:y2, x1:x2] if hsv is not None else cv2.cvtColor(
+            frame[y1:y2, x1:x2],
+            cv2.COLOR_BGR2HSV,
+        )
+        white = cv2.inRange(hsv_region, (0, 0, 185), (179, 100, 255))
         contours, _ = cv2.findContours(
             white,
             cv2.RETR_EXTERNAL,
@@ -231,9 +255,11 @@ class BlackjackPerception:
         cls,
         frame: np.ndarray,
         card_area: tuple[int, int, int, int],
+        gray: np.ndarray | None = None,
     ) -> tuple[int, ...]:
         x, y, width, height = card_area
-        gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+        if gray is None:
+            gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
         x_margin = max(1, round(height * 0.045))
         y_start = y + max(1, round(height * 0.035))
         y_end = y + round(height * 0.22)
@@ -350,19 +376,30 @@ class BlackjackPerception:
         return scores
 
     @classmethod
-    def _button_enabled(cls, frame: np.ndarray, name: str) -> bool:
+    def _button_enabled(
+        cls,
+        frame: np.ndarray,
+        name: str,
+        hsv: np.ndarray | None = None,
+    ) -> bool:
         height, width = frame.shape[:2]
         center_x, center_y = cls.BUTTON_CENTERS[name]
         x, y = round(width * center_x), round(height * center_y)
-        patch = frame[
-            max(0, y - round(height * 0.025)):min(height, y + round(height * 0.025)),
-            max(0, x - round(width * 0.03)):min(width, x + round(width * 0.03)),
-        ]
+        y_start = max(0, y - round(height * 0.025))
+        y_end = min(height, y + round(height * 0.025))
+        x_start = max(0, x - round(width * 0.03))
+        x_end = min(width, x + round(width * 0.03))
+        if hsv is None:
+            patch = cv2.cvtColor(
+                frame[y_start:y_end, x_start:x_end],
+                cv2.COLOR_BGR2HSV,
+            )
+        else:
+            patch = hsv[y_start:y_end, x_start:x_end]
         if patch.size == 0:
             return False
-        hsv = cv2.cvtColor(patch, cv2.COLOR_BGR2HSV)
-        median_saturation = float(np.median(hsv[:, :, 1]))
-        median_value = float(np.median(hsv[:, :, 2]))
+        median_saturation = float(np.median(patch[:, :, 1]))
+        median_value = float(np.median(patch[:, :, 2]))
         return median_saturation >= 145 or median_value >= 105
 
 

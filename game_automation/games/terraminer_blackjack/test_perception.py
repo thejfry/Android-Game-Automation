@@ -1,9 +1,62 @@
 import unittest
+from unittest.mock import patch
 
 import cv2
 import numpy as np
 
-from .perception import BlackjackPerception, ShuffleAndDealObservation
+from .perception import (
+    BlackjackObservation,
+    BlackjackPerception,
+    ShuffleAndDealObservation,
+)
+
+
+class FrameConversionTests(unittest.TestCase):
+    def test_process_reuses_converted_frame_across_detectors(self):
+        frame = np.zeros((252, 561, 3), dtype=np.uint8)
+        active_panel = (220, 120, 100, 100)
+        card_box = (230, 130, 40, 60)
+
+        with (
+            patch.object(
+                BlackjackPerception,
+                "_find_active_panel",
+                return_value=active_panel,
+            ) as find_active_panel,
+            patch.object(
+                BlackjackPerception,
+                "_find_card_area",
+                return_value=card_box,
+            ) as find_card_area,
+            patch.object(
+                BlackjackPerception,
+                "_read_ranks",
+                side_effect=[(10, 6), (10,)],
+            ) as read_ranks,
+            patch(
+                "game_automation.games.terraminer_blackjack.perception.cv2.cvtColor",
+                wraps=cv2.cvtColor,
+            ) as convert_color,
+        ):
+            result = BlackjackPerception().process(frame)
+
+        self.assertIsInstance(result, BlackjackObservation)
+        self.assertEqual(result.player_cards, (10, 6))
+        self.assertEqual(convert_color.call_count, 2)
+        self.assertEqual(
+            convert_color.call_args_list[0].args[1],
+            cv2.COLOR_BGR2HSV,
+        )
+        self.assertEqual(
+            convert_color.call_args_list[1].args[1],
+            cv2.COLOR_BGR2GRAY,
+        )
+
+        hsv = find_active_panel.call_args.args[1]
+        self.assertIs(find_card_area.call_args_list[0].args[2], hsv)
+        self.assertIs(find_card_area.call_args_list[1].args[2], hsv)
+        gray = read_ranks.call_args_list[0].args[2]
+        self.assertIs(read_ranks.call_args_list[1].args[2], gray)
 
 
 class DealAgainDetectionTests(unittest.TestCase):
