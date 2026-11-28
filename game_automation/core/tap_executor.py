@@ -32,7 +32,7 @@ class TapExecutor:
         description: str = "screen point",
     ) -> tuple[int, int]:
         frame_width, frame_height = self._validate_dimensions(frame_size)
-        device_width, device_height = self._device_resolution()
+        device_width, device_height = self._device_resolution_for_frame(frame_size)
         jitter_x, jitter_y = jitter_extent
         if jitter_x < 0 or jitter_y < 0:
             raise ValueError("Tap jitter extents must not be negative.")
@@ -55,7 +55,7 @@ class TapExecutor:
         description: str,
     ) -> tuple[int, int]:
         frame_width, frame_height = self._validate_dimensions(frame_size)
-        device_width, device_height = self._device_resolution()
+        device_width, device_height = self._device_resolution_for_frame(frame_size)
         x, y, width, height = bounds
         if width <= 0 or height <= 0:
             raise ValueError("Tap bounds must have positive width and height.")
@@ -143,6 +143,18 @@ class TapExecutor:
         device_width, device_height = self.phone.resolution
         if device_width <= 0 or device_height <= 0:
             raise RuntimeError("Device resolution must be positive.")
+        return device_width, device_height
+
+    def _device_resolution_for_frame(
+        self,
+        frame_size: tuple[int, int],
+    ) -> tuple[int, int]:
+        frame_width, frame_height = frame_size
+        device_width, device_height = self._device_resolution()
+        frame_is_landscape = frame_width > frame_height
+        device_is_landscape = device_width > device_height
+        if frame_is_landscape != device_is_landscape:
+            return device_height, device_width
         return device_width, device_height
 
     def _tap_frame_coordinate(

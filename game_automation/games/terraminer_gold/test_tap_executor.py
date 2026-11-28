@@ -35,6 +35,18 @@ class TapExecutorTests(unittest.TestCase):
             )
         self.phone.tap.assert_not_called()
 
+    def test_tap_point_swaps_device_axes_for_landscape_frame(self):
+        self.phone.resolution = (1080, 2400)
+
+        position = self.executor.tap_point(
+            (0.365 * 720, 0.895 * 324),
+            (720, 324),
+            description="landscape button",
+        )
+
+        self.assertEqual(position, (876, 967))
+        self.phone.tap.assert_called_once_with(876, 967)
+
     def test_device_point_uses_bounded_position_jitter(self):
         with patch(
             "game_automation.core.tap_executor.random.uniform",
